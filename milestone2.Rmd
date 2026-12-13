@@ -1,0 +1,227 @@
+---
+title: 'Environmental Impact of Food Products: Emissions and Resource Use'
+author: "Rumeysa DEDE (24661010932)"
+date: "2026-12-13"
+output:
+  html_document:
+    toc: false
+    df_print: paged
+  pdf_document:
+    toc: false
+    number_sections: true
+geometry: margin=2cm
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE
+)
+```
+
+## 1. Libraries and Data Preparation
+
+```{r data-prep}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Veri setlerini yukleme (once yerel klasor, yoksa OWID baglantisi)
+load_food_data <- function(local_path, url_link) {
+  if (file.exists(local_path)) {
+    read.csv(local_path)
+  } else {
+    read.csv(url(url_link, method = "libcurl"))
+  }
+}
+
+food_ghg <- load_food_data(
+  "data/raw/food_emissions_supply_chain.csv",
+  "https://ourworldindata.org/grapher/food-emissions-supply-chain.csv?v=1&csvType=full&useColumnShortNames=true"
+)
+food_prot <- load_food_data(
+  "data/raw/ghg_per_protein.csv",
+  "https://ourworldindata.org/grapher/ghg-per-protein-poore.csv?v=1&csvType=full&useColumnShortNames=true"
+)
+food_kcal <- load_food_data(
+  "data/raw/ghg_per_kcal.csv",
+  "https://ourworldindata.org/grapher/ghg-kcal-poore.csv?v=1&csvType=full&useColumnShortNames=true"
+)
+food_land <- load_food_data(
+  "data/raw/land_use_per_kg.csv",
+  "https://ourworldindata.org/grapher/land-use-per-kg-poore.csv?v=1&csvType=full&useColumnShortNames=true"
+)
+food_eut <- load_food_data(
+  "data/raw/eutrophying_per_kg.csv",
+  "https://ourworldindata.org/grapher/eutrophying-emissions-per-kg-poore.csv?v=1&csvType=full&useColumnShortNames=true"
+)
+
+names(food_ghg)  <- tolower(gsub("\\.", "_", names(food_ghg)))
+names(food_prot) <- tolower(gsub("\\.", "_", names(food_prot)))
+names(food_kcal) <- tolower(gsub("\\.", "_", names(food_kcal)))
+names(food_land) <- tolower(gsub("\\.", "_", names(food_land)))
+names(food_eut)  <- tolower(gsub("\\.", "_", names(food_eut)))
+
+# Veri duzenleme ve degisken olusturma
+animal_foods <- c("Beef (beef herd)", "Beef (dairy herd)", "Lamb & Mutton",
+                  "Cheese", "Pig Meat", "Poultry Meat", "Eggs",
+                  "Fish (farmed)", "Prawns (farmed)", "Milk")
+
+food_clean <- food_ghg %>%
+  mutate(
+    farm_land = food_emissions_land_use + food_emissions_farm + food_emissions_animal_feed,
+    processing_retail = food_emissions_processing + food_emissions_retail +
+      food_emissions_packaging + food_emissions_losses,
+    transport = food_emissions_transport,
+    total_ghg = farm_land + processing_retail + transport,
+    food_group = ifelse(entity %in% animal_foods, "Animal-Based", "Plant-Based")
+  ) %>%
+  left_join(food_prot %>% select(entity, ghg_protein = 3), by = "entity") %>%
+  left_join(food_kcal %>% select(entity, ghg_kcal = 3), by = "entity") %>%
+  left_join(food_land %>% select(entity, land_use = 3), by = "entity") %>%
+  left_join(food_eut  %>% select(entity, eutrophication = 3), by = "entity")
+
+group_colors <- c("Animal-Based" = "#B2182B", "Plant-Based" = "#1B7837")
+stage_colors <- c(
+  "Farm & Land Use" = "#B2182B",
+  "Processing, Retail & Losses" = "#F4A582",
+  "Transport" = "#4393C3"
+)
+```
+
+---
+
+## 2. Supply Chain GHG Emissions of Top 15 Foods
+
+```{r plot1-stacked-bar, fig.width=9.5, fig.height=6.5}
+top15_foods <- food_clean %>%
+  arrange(desc(total_ghg)) %>%
+  slice(1:15) %>%
+  select(entity, total_ghg,
+         `Farm & Land Use` = farm_land,
+         `Processing, Retail & Losses` = processing_retail,
+         `Transport` = transport) %>%
+  pivot_longer(cols = -c(entity, total_ghg), names_to = "stage", values_to = "emissions") %>%
+  mutate(stage = factor(stage, levels = c("Transport", "Processing, Retail & Losses", "Farm & Land Use")))
+
+p1 <- ggplot(top15_foods, aes(x = reorder(entity, total_ghg), y = emissions, fill = stage)) +
+  geom_bar(stat = "identity", position = "stack", width = 0.7) +
+  coord_flip() +
+  scale_fill_manual(values = stage_colors) +
+  labs(
+    title = "Supply Chain GHG Emissions of Top 15 Foods",
+    x = "",
+    y = "GHG Emissions (kg CO2-eq per kg)",
+    fill = "Supply Chain Stage",
+    caption = "Source: Poore & Nemecek (2018)"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    legend.position = "top",
+    panel.grid.major.y = element_blank()
+  )
+
+p1
+```
+
+A horizontal stacked bar chart was used to show both total emissions and each production stage together. Grouping the stages into three main parts makes the chart easy to read for the top 15 foods. The chart shows that beef and lamb have the highest emissions, and most of this comes from farming and land use rather than transport. Dark chocolate and coffee are also near the top because of their high farm and land use impact.
+
+---
+
+## 3. GHG Emissions per 100g of Protein
+
+```{r plot2-dotplot, fig.width=9, fig.height=7.5}
+protein_data <- food_clean %>%
+  filter(!is.na(ghg_protein))
+
+p2 <- ggplot(protein_data, aes(x = ghg_protein, y = reorder(entity, ghg_protein), color = food_group)) +
+  geom_point(size = 3.5) +
+  scale_color_manual(values = group_colors) +
+  labs(
+    title = "GHG Emissions per 100g of Protein by Food Product",
+    x = "GHG Emissions per 100g Protein (kg CO2-eq)",
+    y = "",
+    color = "Food Group",
+    caption = "Source: Poore & Nemecek (2018)"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    legend.position = "top",
+    axis.text.y = element_text(size = 10)
+  )
+
+p2
+```
+
+A dot plot was chosen instead of a bar chart to compare the food products clearly without wide bars. Looking at emissions per 100g of protein gives a better comparison of food efficiency than looking only per kilogram. Animal foods still have much higher emissions than plant foods like beans, tofu, and nuts. Also, low-protein foods like coffee and dark chocolate move much higher in the list when measured per protein.
+
+---
+
+## 4. Land Use vs. Eutrophying Emissions
+
+```{r plot3-scatter, fig.width=9, fig.height=6.8}
+scatter_data <- food_clean %>%
+  filter(!is.na(land_use), !is.na(eutrophication))
+
+p3 <- ggplot(scatter_data, aes(x = land_use, y = eutrophication, color = food_group, fill = food_group)) +
+  geom_point(aes(size = total_ghg), alpha = 0.75) +
+  geom_smooth(method = "lm", se = TRUE, alpha = 0.2) +
+  scale_x_log10() +
+  scale_y_log10() +
+  scale_color_manual(values = group_colors) +
+  scale_fill_manual(values = group_colors) +
+  labs(
+    title = "Relationship Between Land Use and Eutrophying Emissions",
+    x = "Land Use per kg (m2, log10 scale)",
+    y = "Water Pollution / Eutrophication (g PO4-eq per kg, log10)",
+    color = "Food Group",
+    fill = "Food Group",
+    size = "Total GHG (kg)",
+    caption = "Source: Poore & Nemecek (2018)"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    legend.position = "top",
+    legend.box = "vertical"
+  )
+
+p3
+```
+
+A scatter plot with a trend line was used to show the link between land use and water pollution, while point size shows total emissions. Because extreme values like beef skew the data, a log10 scale was used on both axes. The plot shows a clear positive link between land use and water pollution for both food groups. Animal foods are mostly in the top right area, while plant foods stay in the bottom left area.
+
+---
+
+## 5. Distribution of GHG Emissions per 1,000 kcal
+
+```{r plot4-kde, fig.width=9, fig.height=6}
+kcal_data <- food_clean %>%
+  filter(!is.na(ghg_kcal))
+
+p4 <- ggplot(kcal_data, aes(x = ghg_kcal, fill = food_group, color = food_group)) +
+  geom_density(alpha = 0.5) +
+  scale_x_log10() +
+  scale_color_manual(values = group_colors) +
+  scale_fill_manual(values = group_colors) +
+  labs(
+    title = "Distribution of GHG Emissions per 1,000 kcal",
+    x = "GHG Emissions per 1,000 kcal (kg CO2-eq, log10 scale)",
+    y = "Density",
+    fill = "Food Group",
+    color = "Food Group",
+    caption = "Source: Poore & Nemecek (2018)"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    legend.position = "top"
+  )
+
+p4
+```
+
+A kernel density plot was used to compare the emission distributions of animal and plant foods per 1,000 kcal instead of only comparing averages. Unlike a histogram, this gives a smooth curve without depending on bin sizes. Plant foods peak at lower emission levels, while animal foods spread out toward higher values. The small overlap between the two curves shows a clear difference between these food groups.
