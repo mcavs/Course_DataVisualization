@@ -1,0 +1,224 @@
+---
+title: "Kentsel Direnç ve Sürdürülebilir Ulaşım: Veri Görselleştirme Analizi"
+subtitle: "Veri Görselleştirme Dersi - Milestone #2 (SDG 11 & SDG 13)"
+author: "Ramazan Sevindik"
+date: "13 Aralık 2026"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    toc: false
+    number_sections: true
+    highlight: tango
+header-includes:
+  - \usepackage{float}
+  - \usepackage{fvextra}
+  - '\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,commandchars=\\\{\}}'
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.pos = "H",
+  fig.width = 7,
+  fig.height = 4.2,
+  out.width = "100%",
+  dev = "png",
+  dpi = 150
+)
+```
+
+# Proje Kapsamı ve Veri Kaynakları
+
+Bu çalışmada, Sürdürülebilir Kalkınma Amaçları'ndan SDG 11 (Sürdürülebilir Şehirler ve Topluluklar) ve SDG 13 (İklim Eylemi) kapsamında hava kalitesi ile ulaşım kaynaklı karbon emisyonlarının ülkeler bazındaki seyri incelenmiştir. Milestone #1 aşamasında belirlenen araştırma çerçevesi doğrultusunda, belediye hareketlilik politikalarının ve ulaşım altyapısının çevresel etkileri veriye dayalı olarak ele alınmıştır.
+
+Analizde hazır grafik görselleri yerine Our World in Data (OWID) veri tabanından çekilen üç temel gösterge doğrudan R ortamında işlenmiştir:
+
+- **Kişi Başı Toplam CO~2~ Emisyonu** (`co-emissions-per-capita`): Fosil yakıt ve sanayi kaynaklı tarihsel emisyon eğilimi (ton/kişi).
+- **Kişi Başı Ulaşım Kaynaklı CO~2~ Emisyonu** (`per-capita-co2-transport`): Ulaşım sektörünün kişi başı emisyon yükü. Veri kaynakta kg/kişi olarak verilmiş, analizde ton/kişi'ye çevrilmiştir.
+- **Yıllık Ortalama PM~2.5~ Hava Kirliliği Maruziyeti** (`average-exposure-pm25-pollution`): Hava kalitesini doğrudan yansıtan partikül madde yoğunluğu (µg/m³).
+
+*Not: Milestone #1'de ikinci veri kaynağı olarak planlanan World Bank ulaşım istatistikleri yerine, bu aşamada ulaşım emisyonu için OWID'in ulaşım CO~2~ göstergesi kullanılmıştır.*
+
+```{r veri}
+library(tidyverse)
+library(scales)
+
+# Bazı sunucuların isteği reddetmemesi için tarayıcı kimliği tanımla
+options(HTTPUserAgent = "Mozilla/5.0")
+
+# Our World in Data üzerinden güncel CSV veri setlerinin çekilmesi
+url_total_co2 <- "https://ourworldindata.org/grapher/co-emissions-per-capita.csv?v=1&csvType=full&useColumnShortNames=true"
+url_trans_co2 <- "https://ourworldindata.org/grapher/per-capita-co2-transport.csv?v=1&csvType=full&useColumnShortNames=true"
+url_pm25      <- "https://ourworldindata.org/grapher/average-exposure-pm25-pollution.csv?v=1&csvType=full&useColumnShortNames=true"
+
+df_total <- read_csv(url_total_co2)
+df_trans <- read_csv(url_trans_co2)
+df_pm25  <- read_csv(url_pm25)
+
+# Sütun adlarını standartlaştırma: 1-3. sütunlar Entity, Code, Year; 4. sütun gösterge değeri
+colnames(df_total)[1:4] <- c("Entity", "Code", "Year", "co2_total")
+colnames(df_trans)[1:4] <- c("Entity", "Code", "Year", "co2_transport")
+colnames(df_pm25)[1:4]  <- c("Entity", "Code", "Year", "pm25")
+
+# OWID'de ülke adı "Türkiye" olarak gelirse "Turkey" ile eşitle
+df_total <- df_total %>% mutate(Entity = recode(Entity, "Türkiye" = "Turkey"))
+df_trans <- df_trans %>% mutate(Entity = recode(Entity, "Türkiye" = "Turkey"))
+df_pm25  <- df_pm25  %>% mutate(Entity = recode(Entity, "Türkiye" = "Turkey"))
+
+# Ulaşım emisyonu OWID'de kg/kişi olarak verilir: ton/kişi'ye çevir
+df_trans <- df_trans %>% mutate(co2_transport = co2_transport / 1000)
+
+# Ortak grafik teması
+tema <- theme_minimal(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", size = 12),
+    plot.subtitle = element_text(size = 9.5),
+    plot.title.position = "plot"
+  )
+```
+
+# Grafik 1: Zaman Serisi Analizi (Çizgi Grafiği)
+
+İlk aşamada, sanayileşme ve kentleşme süreçleri birbirinden farklı olan seçili ülkelerin (ABD, Çin, Avrupa Birliği, Türkiye, Hindistan ve Dünya ortalaması) 1990 sonrası kişi başı toplam CO~2~ emisyonlarının zaman içindeki değişimi incelenmiştir.
+
+```{r grafik1}
+secili_ulkeler <- c("Turkey", "United States", "China", "European Union (27)", "India", "World")
+
+df_line <- df_total %>%
+  filter(Entity %in% secili_ulkeler, Year >= 1990) %>%
+  mutate(Ulke = recode(Entity,
+    "Turkey" = "Türkiye",
+    "United States" = "ABD",
+    "China" = "Çin",
+    "European Union (27)" = "AB (27)",
+    "India" = "Hindistan",
+    "World" = "Dünya Ortalaması"
+  ))
+
+ggplot(df_line, aes(x = Year, y = co2_total, color = Ulke)) +
+  geom_line(linewidth = 1) +
+  geom_vline(xintercept = 2020, linetype = "dashed", color = "grey45") +
+  annotate("text", x = 2019.2, y = max(df_line$co2_total, na.rm = TRUE),
+           label = "2020 Pandemi\nKısıtlamaları",
+           hjust = 1, vjust = 1, size = 3.2, color = "grey30") +
+  scale_color_brewer(palette = "Dark2") +
+  labs(
+    title = "Seçili Ülkelerde Kişi Başı CO2 Emisyonu Değişimi (1990–Günümüz)",
+    subtitle = "Fosil yakıt ve sanayi kaynaklı yıllık kişi başı emisyon miktarı (metrik ton)",
+    x = "Yıl",
+    y = "Kişi Başı CO2 Emisyonu (ton)",
+    color = "Ülke / Bölge",
+    caption = "Kaynak: Our World in Data (Global Carbon Budget)"
+  ) +
+  tema +
+  theme(legend.position = "bottom")
+```
+
+**Yorum ve Değerlendirme:**
+Grafiğe baktığımızda ülkeler arasında çok net bir ayrışma göze çarpıyor. ABD ve Avrupa Birliği (27) ülkelerinde 2000'li yılların ortasından itibaren kişi başı emisyonlarda düzenli bir düşüş trendi başlarken, gelişmekte olan ekonomilerde tam tersi bir tablo var. Özellikle Çin'in 2000 sonrası hızlı sanayileşme ve kentleşme hamlesiyle birlikte AB ortalamasını geride bıraktığı görülüyor. Türkiye ise 1990'dan bu yana kademeli bir artış sergileyerek Dünya ortalamasına yetişmiş ve son yıllarda bu ortalamanın biraz üzerine çıkmış durumda. 2020 yılındaki keskin aşağı yönlü kırılma ise pandemi dönemindeki ulaşım ve üretim kısıtlamalarının emisyonlar üzerindeki anlık etkisini gösteriyor; bu durum hareketliliğin azaldığı dönemlerde karbon salımının hızlı tepki verebildiğine işaret ediyor.
+
+# Grafik 2: Ulaşım Kaynaklı Emisyon Karşılaştırması (Yatay Sütun Grafiği)
+
+Kentsel direnç açısından toplam emisyon kadar, doğrudan şehir içi ve şehirler arası hareketlilikten kaynaklanan ulaşım emisyonlarının payı da kritik önem taşımaktadır. İkinci grafikte veri setindeki en güncel yıl baz alınarak ülkelerin kişi başı ulaşım CO~2~ emisyonları karşılaştırılmıştır.
+
+```{r grafik2}
+karsilastirma_ulkeleri <- c("United States", "Canada", "Germany", "United Kingdom",
+                            "European Union (27)", "Turkey", "China", "Brazil",
+                            "India", "Kenya")
+
+son_yil_trans <- max(df_trans$Year[!is.na(df_trans$co2_transport)])
+
+df_bar <- df_trans %>%
+  filter(Entity %in% karsilastirma_ulkeleri, Year == son_yil_trans) %>%
+  mutate(
+    Ulke = recode(Entity,
+      "United States" = "ABD",
+      "Canada" = "Kanada",
+      "Germany" = "Almanya",
+      "United Kingdom" = "Birleşik Krallık",
+      "European Union (27)" = "AB (27)",
+      "Turkey" = "Türkiye",
+      "China" = "Çin",
+      "Brazil" = "Brezilya",
+      "India" = "Hindistan",
+      "Kenya" = "Kenya"
+    ),
+    Vurgu = ifelse(Ulke == "Türkiye", "Türkiye", "Diğer Ülkeler")
+  )
+
+ggplot(df_bar, aes(x = reorder(Ulke, co2_transport), y = co2_transport, fill = Vurgu)) +
+  geom_col(width = 0.68) +
+  geom_text(aes(label = round(co2_transport, 2)), hjust = -0.15, size = 3.4) +
+  coord_flip() +
+  scale_fill_manual(values = c("Türkiye" = "#D95F02", "Diğer Ülkeler" = "#5C769D")) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.14))) +
+  labs(
+    title = paste0("Ülkelere Göre Kişi Başı Ulaşım Kaynaklı CO2 Emisyonu (", son_yil_trans, ")"),
+    subtitle = "Kara, hava ve diğer ulaşım türlerinden kaynaklanan kişi başı yıllık emisyon",
+    x = NULL,
+    y = "Ulaşım Kaynaklı CO2 (ton / kişi)",
+    fill = NULL,
+    caption = "Kaynak: Our World in Data"
+  ) +
+  tema +
+  theme(legend.position = "none", panel.grid.major.y = element_blank())
+```
+
+**Yorum ve Değerlendirme:**
+Yatay sütun grafiği, ulaşım alışkanlıkları ile şehir planlaması arasındaki farkı ortaya koyuyor. Bireysel otomobil kullanımının ve uzun mesafeli karayolu taşımacılığının yaygın olduğu ABD ve Kanada, kişi başı ulaşım emisyonunda diğer ülkelerin çok üzerinde yer alıyor. Almanya, Birleşik Krallık ve AB ortalaması ise ABD'nin yaklaşık üçte biri, Kanada'nın yaklaşık %40'ı düzeyinde kalıyor; bu farkın bir bölümü toplu taşıma ve raylı sistem ağlarının daha gelişmiş olmasıyla ilişkilendirilebilir. Türkiye'nin kişi başı ulaşım emisyonu gelişmiş batı ekonomilerinin altında; Brezilya'ya yakın, Çin ve Hindistan'ın ise üzerinde bir seviyede bulunuyor. Büyükşehirlerde artan bireysel araç sahipliği bu değeri yukarı çekebilecek bir baskı oluştururken, tramvay, metro ve bisiklet yolu gibi yerel belediye yatırımları bu artışı sınırlayabilecek önemli araçlardan biridir. Ancak bu veri, söz konusu politikaların etkisini doğrudan ölçmemektedir.
+
+# Grafik 3: Ulaşım Emisyonu ve Hava Kirliliği İlişkisi (Dağılım Grafiği)
+
+Son aşamada, ulaşım kaynaklı karbon emisyonu ile hava kalitesi (PM~2.5~ partikül madde maruziyeti) arasındaki ilişkiyi görmek amacıyla iki veri seti ülke ve ortak yıl bazında birleştirilmiştir. Grafikte Türkiye turuncu ile vurgulanmış, seçili ülkeler ve PM~2.5~ değeri 40 µg/m³'ün üzerinde kalan ülkeler etiketlenmiştir.
+
+```{r grafik3}
+ortak_yil <- max(intersect(
+  df_trans$Year[!is.na(df_trans$co2_transport)],
+  df_pm25$Year[!is.na(df_pm25$pm25)]
+))
+
+df_scatter <- inner_join(
+  df_trans %>% filter(Year == ortak_yil, !is.na(Code), !str_starts(Code, "OWID")),
+  df_pm25  %>% filter(Year == ortak_yil, !is.na(Code), !str_starts(Code, "OWID")),
+  by = c("Entity", "Code", "Year")
+) %>%
+  filter(co2_transport > 0, pm25 > 0)
+
+etiketlenecekler <- c("Turkey", "United States", "Germany", "China", "India", "Brazil", "Japan", "Egypt")
+
+df_etiket <- df_scatter %>%
+  filter(Entity %in% etiketlenecekler | pm25 > 40)
+
+ggplot(df_scatter, aes(x = co2_transport, y = pm25)) +
+  geom_point(alpha = 0.65, color = "#2B5C8F", size = 2.4) +
+  geom_point(
+    data = df_scatter %>% filter(Entity == "Turkey"),
+    color = "#D95F02", size = 4
+  ) +
+  geom_smooth(method = "loess", formula = y ~ x, se = TRUE,
+              color = "#B22222", linewidth = 0.9) +
+  geom_hline(yintercept = 5, linetype = "dotted", color = "darkgreen", linewidth = 0.8) +
+  annotate("text", x = max(df_scatter$co2_transport), y = 5,
+           label = "DSÖ PM2.5 Sınır Değeri (5 µg/m³)",
+           hjust = 1, vjust = -0.7, color = "darkgreen", size = 3.1) +
+  geom_text(
+    data = df_etiket,
+    aes(label = ifelse(Entity == "Turkey", "Türkiye", Entity)),
+    vjust = -0.9, size = 2.9, fontface = "bold", check_overlap = TRUE
+  ) +
+  coord_cartesian(ylim = c(0, max(df_scatter$pm25) * 1.08)) +
+  labs(
+    title = paste0("Ulaşım CO2 Emisyonu ve PM2.5 Hava Kirliliği İlişkisi (", ortak_yil, ")"),
+    subtitle = "Ülkeler bazında kişi başı ulaşım emisyonu ile yıllık ortalama PM2.5 maruziyeti",
+    x = "Kişi Başı Ulaşım CO2 Emisyonu (ton)",
+    y = "Yıllık Ortalama PM2.5 Maruziyeti (µg/m³)",
+    caption = "Kaynak: Our World in Data"
+  ) +
+  tema
+```
+
+**Yorum ve Değerlendirme:**
+İki değişken birlikte incelendiğinde net bir doğrusal ilişki görülmüyor. Kişi başı ulaşım emisyonu yüksek olan gelişmiş ülkelerin (örneğin ABD, Almanya, Japonya) çoğunda PM~2.5~ maruziyeti görece düşük seviyelerde; bu durum sıkı egzoz standartları ve temiz yakıt politikalarıyla ilişkilendirilebilir. Buna karşılık Hindistan, Mısır ve Çin gibi ülkelerde kişi başı ulaşım emisyonu daha düşük olsa da PM~2.5~ maruziyeti Dünya Sağlık Örgütü'nün (DSÖ) belirlediği 5 µg/m³ sınırının çok üzerinde; bunda eski araç filosu, dizel kullanımı ve plansız kentleşme gibi etkenler rol oynayabilir. Grafikte PM~2.5~ değeri çok yüksek olan birkaç ülke ayrıca dikkat çekiyor; bu durum PM~2.5~ düzeyinin yalnızca ulaşım emisyonuyla açıklanamayacağını, sanayi ve diğer kaynakların da etkili olduğunu düşündürüyor. Türkiye hem ulaşım emisyonunda hem de PM~2.5~ değerinde orta segmentte yer alıyor. Bu ilişki ülkeler arası bir karşılaştırma olduğundan nedensellik göstermez; ancak kentsel toplu taşıma ve temiz ulaşım yatırımlarının hava kalitesi hedefleri açısından önemini destekleyen bir çerçeve sunuyor.
